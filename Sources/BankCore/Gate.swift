@@ -29,6 +29,12 @@ enum Net {
     var a = addr4("0.0.0.0", port)
     return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, 16) } } == 0
   }
+  /// 이 맥에 있는 주소인가
+  static func here(_ ip: String) -> Bool {
+    let s = socket(AF_INET, SOCK_STREAM, 0); guard s >= 0 else { return true }; defer { close(s) }
+    var a = addr4(ip, 0)
+    return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, 16) } } == 0
+  }
   /// 보내는 주소는 늘 127.0.0.1로 한다. 다른 주소면 IPinside가 끊는다
   static func dial(_ ip: String, _ port: Int) -> Int32? {
     let s = socket(AF_INET, SOCK_STREAM, 0)
@@ -99,6 +105,8 @@ public final class Gate {
   public var stuck: () -> Void = {}
   /// 켰는데 20초가 지나도 자리를 하나도 안 열었을 때 부른다. 멈춘 것이라 껐다 켜야 한다
   public var dead: () -> Void = {}
+  /// 이어 줄 때 쓰는 보조 주소(127.0.0.2)가 사라졌을 때 부른다
+  public var bare: () -> Void = {}
   public let q: DispatchQueue
   private var ears: [String: (DispatchSourceRead, Way)] = [:], wait: [(Int32, Door)] = [], to: [Int: (String, Int)] = [:], turn = 0
   /// 옮겨 갈 자리가 다 차서 진짜에게 내준 자리. 진짜가 열 때까지 다시 잡지 않는다
@@ -169,7 +177,9 @@ public final class Gate {
     q.asyncAfter(deadline: .now() + 0.04) { [weak self] in
       guard let self, t == self.turn else { return }
       for (k, e) in self.ears where e.1 == .hand { e.0.cancel(); self.ears[k] = nil }
-      for p in self.prog.doors.flatMap(\.moves) { if let s = Net.dial("127.0.0.1", p) { close(s); self.other.insert(p) } }
+      // 꺼 둔 사이에 새로 깔려서 진짜가 벌써 옆 자리에 떠 있을 수 있다. 그것은 빼고 적는다
+      let moves = self.prog.doors.flatMap(\.moves), own = moves.isEmpty ? [] : Set(Proc.of(self.prog).flatMap { Proc.ears($0.pid).map(\.port) })
+      for p in moves where !own.contains(p) { if let s = Net.dial("127.0.0.1", p) { close(s); self.other.insert(p) } }
       // 안랩은 우리가 지키는 자리 대신 옆 자리에 연다. 옆 자리를 다른 프로그램이 다 쓰고 있으면 비켜 준다. 남은 연결이 있어도 못 열어서 지금 온 것은 끊고, 다시 물어볼 때 이어진다
       for d in self.prog.doors where d.way == .front && !d.moves.isEmpty && !d.moves.contains(where: Net.free) {
         self.lent.insert(d.port); let k = self.key(d.port, false); self.ears[k]?.0.cancel(); self.ears[k] = nil
@@ -181,6 +191,7 @@ public final class Gate {
   /// 진짜가 연 자리를 찾아 기다리던 연결을 이어 준다
   private func find(_ t: Int, _ n: Int = 0) {
     guard t == turn, state == .awake else { return }
+    if n % 20 == 0, prog.doors.contains(where: { $0.way == .front }), !Net.here(back) { bare() }
     var miss = false
     for d in prog.doors where to[d.port] == nil && !none.contains(d.port) {
       let l = [(d.way == .front ? back : "127.0.0.1", d.port)] + d.moves.filter { !other.contains($0) }.map { ("127.0.0.1", $0) }
@@ -193,7 +204,7 @@ public final class Gate {
       miss = false
     }
     for d in prog.doors where d.way == .front && !none.contains(d.port) && (to[d.port] != nil || !lent.contains(d.port)) { _ = ear(d, six: false) }
-    for d in prog.doors where d.way == .six { _ = ear(d, six: true) }
+    for d in prog.doors where d.way == .six { _ = ear(d, six: true); if let x = to[d.port], x.1 != d.port { _ = ear(d, six: false) } } // 진짜가 옆 자리로 갔으면 127.0.0.1로 부르는 것도 우리가 받는다
     guard miss else { return }
     if n < most { q.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.find(t, n + 1) } } else { for (c, _) in wait { Net.cut(c) }; wait = []; if to.isEmpty { dead() } }
   }

@@ -43,10 +43,15 @@ final class GateTests: XCTestCase {
   func testSix() { let f = Fake(), g = make(Door(47102, .six)) { f.open(47102, any: false, reuse: true) }; start(g)
     XCTAssertEqual(say("::1", 47102, hi), hi); XCTAssertEqual(say("::1", 47102, hi), hi, "켜진 뒤에도 ::1로 이어진다"); XCTAssertEqual(say("127.0.0.1", 47102, hi), hi); end(g, f) }
   func testSixFrom4() { let f = Fake(), g = make(Door(47103, .six)) { f.open(47103, any: false, reuse: true) }; start(g); XCTAssertEqual(say("127.0.0.1", 47103, hi), hi); XCTAssertEqual(say("::1", 47103, hi), hi); end(g, f) }
+  func testSixMoved() { // ::1로 받는 프로그램이 옆 자리에 열리면 127.0.0.1로 다시 불러도 이어진다
+    let f = Fake(), g = make(Door(47132, .six, moves: [47133])) { f.open(47133, any: false, reuse: true) }; start(g)
+    XCTAssertEqual(say("::1", 47132, hi), hi); usleep(100_000); XCTAssertEqual(say("127.0.0.1", 47132, hi), hi); XCTAssertEqual(say("::1", 47132, hi), hi); end(g, f) }
   func testMoved() { let f = Fake(), g = make(Door(47104, .front, moves: [47105, 47106])) { f.open(47106, any: true, reuse: true) }; start(g); XCTAssertEqual(say("127.0.0.1", 47104, hi), hi, "진짜가 다른 포트로 옮겨 열어도 찾는다"); end(g, f) }
   func testFull() throws { // 옮겨 갈 자리를 다른 프로그램이 다 쓰고 있으면 원래 자리를 비켜 준다
     var i = Net.addr4("127.0.0.2", 0); let t = socket(AF_INET, SOCK_STREAM, 0); let has = withUnsafePointer(to: &i) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(t, $0, 16) } } == 0; close(t)
     try XCTSkipUnless(has, "127.0.0.2가 있어야 한다(앱의 도우미가 만든다)")
+    // 방금 돌린 시험이 남긴 연결 흔적은 30초 뒤에 사라진다. 앱은 흔적이 있는 동안 끄지 않으므로 여기서도 기다린다
+    for _ in 0..<80 { let p = Fake(); if p.open(47121, any: true, reuse: false) { p.shut(); usleep(50000); break }; usleep(500_000) }
     let others = [47122, 47123].map { Net.listen($0, six: false)! } // 듣기만 하고 답은 안 한다
     let f = Fake(), g = make(Door(47121, .front, moves: [47122, 47123])) { DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { XCTAssertTrue(f.open(47121, any: true, reuse: false)) }; return true }; start(g)
     XCTAssertNil(say("127.0.0.1", 47121, hi), "처음은 끊긴다"); usleep(1_200_000); XCTAssertEqual(g.q.sync { g.state }, .awake)
@@ -56,6 +61,13 @@ final class GateTests: XCTestCase {
     let up = { () -> Bool in let s = Net.listen(47114, six: false)!; let e = DispatchSource.makeReadSource(fileDescriptor: s, queue: .global()); e.setEventHandler { let c = accept(s, nil, nil); if c >= 0 { _ = fcntl(c, F_SETFL, 0); var b = [UInt8](repeating: 0, count: 64); let n = read(c, &b, 64); _ = write(c, b, max(0, n)); close(c) } }; e.setCancelHandler { close(s) }; e.resume(); src = e; return true }
     let g = make(Door(47112, .front, moves: [47114]), up); start(g); for _ in 0..<5 { XCTAssertEqual(say("127.0.0.1", 47112, hi), hi) }
     usleep(300000); src?.cancel(); g.q.sync { g.stop() }; usleep(100000); XCTAssertTrue(Net.free(47114), "진짜처럼 다시 열 수 있다") }
+  func testBare() { // 이어 줄 때 쓰는 보조 주소가 없으면 알려 준다. 다시 만들면 이어진다
+    let f = Fake(), g = make(Door(47131, .front)) { f.open(47131, any: true, reuse: true) }; var n = 0
+    g.back = "127.0.0.99"; g.bare = { n += 1; g.q.async { g.back = "127.0.0.1" } }; XCTAssertFalse(Net.here("127.0.0.99")); XCTAssertTrue(Net.here("127.0.0.1"))
+    g.q.sync { g.on() }; usleep(200_000); XCTAssertEqual(n, 1); end(g, f) }
+  func testRecent() { // 짧게 부르고 끊은 것도 안다. 듣기만 하는 것은 세지 않는다
+    let f = Fake(); XCTAssertTrue(f.open(47134, any: false, reuse: true)); XCTAssertEqual(Proc.recent([47134]), [])
+    XCTAssertEqual(say("127.0.0.1", 47134, hi), hi); usleep(50_000); XCTAssertEqual(Proc.recent([47134, 47135]), [47134]); f.shut() }
   func testDead() { // 켜졌다는데 아무 자리도 안 열면 알려 준다
     let g = make(Door(47117, .hand)) { true }; g.most = 10; let e = expectation(description: "안 열림"); g.dead = { e.fulfill() }; start(g); XCTAssertNil(say("127.0.0.1", 47117, hi)); wait(for: [e], timeout: 3); g.q.sync { g.stop() } }
   func testOld() { // 두 자리 가운데 하나만 여는 예전 판. 안 여는 자리는 붙잡지 않고 놓아 준다

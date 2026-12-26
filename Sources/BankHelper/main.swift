@@ -11,7 +11,7 @@ struct Note: Codable { var uid: uid_t = 0, app = "", asleep: [String] = []
 
 final class Helper: NSObject, NSXPCListenerDelegate, Work {
   let q = DispatchQueue(label: "bank.helper"), file = Name.dir + "/state.json"
-  var note = Note(), friends = 0, timer: DispatchSourceTimer?
+  var note = Note(), friends = 0, timer: DispatchSourceTimer?, links: [NSXPCConnection] = []
 
   override init() {
     super.init()
@@ -106,14 +106,27 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
     exit(0)
   }
 
+  /// 시스템 설정에서 우리 백그라운드 실행을 끄면 여기로 온다. 꺼 둔 채로 끝나면 은행이 안 되므로 모두 켜고 끝낸다.
+  /// 앱이 번호를 잡고 있으면 켜도 못 여니 앱에 먼저 알린다. 맥이 꺼지는 중이면 그대로 끝낸다
+  func end() {
+    var v: Int32 = 0, n = MemoryLayout<Int32>.size
+    guard sysctlbyname("kern.willshutdown", &v, &n, nil, 0) == 0, v == 0, !note.asleep.isEmpty else { exit(0) }
+    let s = DispatchSemaphore(value: 0), l = links
+    for c in l { (c.remoteObjectProxyWithErrorHandler { _ in s.signal() } as? Back)?.closing { s.signal() } }
+    let by = DispatchTime.now() + 1.5; for _ in l { _ = s.wait(timeout: by) }
+    all(); exit(0)
+  }
+
   // MARK: 앱과 말하기
   func listener(_ l: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
     let u = c.effectiveUserIdentifier
     guard u >= 500 else { return false }
     c.exportedInterface = NSXPCInterface(with: Work.self)
     c.exportedObject = self
-    q.sync { friends += 1; timer?.cancel(); if note.uid != u { if !note.asleep.isEmpty { all() }; note.uid = u; save() } }
-    c.invalidationHandler = { [weak self] in self?.q.async { guard let s = self else { return }; s.friends -= 1; if s.friends == 0 { s.watch(after: 30) } } }
+    c.remoteObjectInterface = NSXPCInterface(with: Back.self)
+    q.sync { friends += 1; links.append(c); timer?.cancel(); if note.uid != u { if !note.asleep.isEmpty { all() }; note.uid = u; save() } }
+    let who = ObjectIdentifier(c)
+    c.invalidationHandler = { [weak self] in self?.q.async { guard let s = self else { return }; s.links.removeAll { ObjectIdentifier($0) == who }; s.friends -= 1; if s.friends == 0 { s.watch(after: 30) } } }
     c.resume()
     return true
   }
@@ -121,6 +134,14 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
   func look(_ back: @escaping (Data) -> Void) { q.async { let l = Find.look(home: self.home).map { i in var i = i; i.new = self.note.more?.first { $0.id == i.id }; return i }; back((try? JSONEncoder().encode(l + [Item(id: Item.own, on: true, mem: Proc.mem(getpid()), since: nil, left: false)])) ?? Data()) } }
   func sleep(_ ids: [String], back: @escaping ([String]) -> Void) { q.async { self.alias(true); back(ids.filter { Table.by($0).map(self.down) ?? false }) } }
   func wake(_ ids: [String], back: @escaping ([String]) -> Void) { q.async { self.alias(true); back(ids.filter { Table.by($0).map { self.up($0, keep: true) } ?? false }) } }
+  func rouse(_ ids: [String], back: @escaping ([String]) -> Void) {
+    q.async { self.alias(true); back(ids.filter { id in
+      guard let p = Table.by(id) else { return false }
+      if !self.running(p).isEmpty || Find.jobs(p, home: self.home).contains(where: self.loaded) { _ = self.down(p) }
+      return self.up(p, keep: true)
+    }) }
+  }
+  func used(_ ports: [Int], back: @escaping ([Int]) -> Void) { q.async { back(Array(Proc.recent(Set(ports)))) } }
   func leave(_ back: @escaping (Bool) -> Void) { q.async { self.all(); back(true) } }
   func others(_ back: @escaping (Data) -> Void) { q.async { let had = Set(Table.more.map(\.id)); back((try? JSONEncoder().encode(New.look(home: self.home).filter { !had.contains($0.id) })) ?? Data()) } }
   /// 앱이 준 것은 이름표뿐이다. 자리, 회사 서명, 회사 보안인지, 은행 프로그램처럼 심어 둔 인증서로 답하는지까지 여기서 다시 본다
@@ -190,5 +211,9 @@ guard getuid() == 0 else { print("관리자 도우미는 앱이 켭니다"); exi
 let me = Helper(), l = NSXPCListener(machServiceName: Name.helper)
 l.setConnectionCodeSigningRequirement(Name.rule(Name.app))
 l.delegate = me
+signal(SIGTERM, SIG_IGN)
+let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: me.q)
+term.setEventHandler { me.end() }
+term.resume()
 l.resume()
 dispatchMain()

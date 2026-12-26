@@ -1,6 +1,13 @@
 import AppKit
 import BankCore
 
+/// 도우미가 앱에 말을 걸 때 받는 것
+final class Ring: NSObject, Back {
+  let f: (@escaping () -> Void) -> Void
+  init(_ f: @escaping (@escaping () -> Void) -> Void) { self.f = f }
+  func closing(_ back: @escaping () -> Void) { f(back) }
+}
+
 /// 언제 끄고 켤지 정한다. 실제로 끄고 켜는 것은 관리자 도우미가, 사이트를 기다리는 것은 Gate가 한다.
 final class Keeper {
   let set = UserDefaults.standard, q = DispatchQueue(label: "bank.keeper")
@@ -58,18 +65,34 @@ final class Keeper {
   static var ready: Bool { FileManager.default.fileExists(atPath: Name.tool) && FileManager.default.fileExists(atPath: Name.plist) }
   /// 스스로 못 바꾸는 옛 도우미인가. 하던 일은 그대로 된다. 새 일은 맥 암호를 받아 새로 깐 다음부터 한다
   private var old = false
+  /// 지금 도우미의 판 번호. 새것으로 바꾸지 못했으면 옛 도우미가 아는 일만 시킨다
+  private var level = Name.step
+  /// 도우미가 꺼져 있나. 시스템 설정에서 이 앱의 백그라운드 실행을 끄면 이렇게 된다. 그동안은 아무것도 끄지 않는다
+  private var shut = false, misses = 0, soon: DispatchWorkItem?
+  private func block() {
+    guard !shut else { return }
+    shut = true; log("도우미가 꺼져 있음"); halt(); busy = false
+    for g in Array(gates.values) + Array(bridge.values) { g.q.sync { g.stop() } }
+    gates = [:]; bridge = [:]; beat()
+  }
+  /// 잠깐 끊긴 것이면 곧 다시 잇고, 도우미가 꺼져 있으면 30초에 한 번만 본다
+  private func later() { soon?.cancel(); let w = DispatchWorkItem { [weak self] in self?.settle() }; soon = w; q.asyncAfter(deadline: .now() + (shut ? 30 : 2), execute: w) }
   private func open() {
     guard link == nil else { return }
     let c = NSXPCConnection(machServiceName: Name.helper, options: .privileged)
     c.remoteObjectInterface = NSXPCInterface(with: Work.self)
     c.setCodeSigningRequirement(Name.rule(Name.helper))
-    let lost: () -> Void = { [weak self, weak c] in self?.q.async { guard let s = self, s.link === c else { return }; s.link = nil; if s.going { s.q.asyncAfter(deadline: .now() + 2) { s.settle() } } } }
+    let lost: () -> Void = { [weak self, weak c] in self?.q.async { guard let s = self, s.link === c else { return }; s.link = nil; if s.going { s.later() } } }
     c.interruptionHandler = lost; c.invalidationHandler = lost
+    c.exportedInterface = NSXPCInterface(with: Back.self)
+    c.exportedObject = Ring { [weak self] back in self?.q.async { guard let s = self else { return back() }; if s.going { s.misses = 3; s.block(); s.q.asyncAfter(deadline: .now() + 0.5) { s.link?.invalidate(); s.link = nil; s.later() }; s.q.asyncAfter(deadline: .now() + 5) { s.look(); s.tell() } }; back() } } // 옛 연결은 버린다. 붙들고 있으면 다시 켜도 답이 안 온다
     c.resume()
     link = c
-    let step: Int? = ask({ $0.hello(Bundle.main.bundlePath, back: $1) })
-    old = (step ?? Name.step) < Name.safe
-    if let step, !old, step < Name.step, !renewed {
+    // 시스템 설정에서 꺼 두면 거절도 답도 없이 걸려 있다. 짧게 기다리고, 답이 없으면 끊고 나중에 새로 건다. 걸어 둔 채로는 다시 켜도 답이 안 온다
+    let step: Int? = ask({ $0.hello(Bundle.main.bundlePath, back: $1) }, limit: shut ? 4 : 8)
+    if step == nil { misses += 1; link?.invalidate(); link = nil; log("도우미가 답하지 않음 \(misses)"); if going { later() }; return }
+    misses = 0; level = step ?? 0; old = level < Name.safe
+    if !old, level < Name.step, !renewed {
       renewed = true // 새 판의 도우미로 바꾼다. 암호는 다시 안 묻는다
       let ok: Bool? = ask { $0.renew(Bundle.main.bundlePath + "/Contents/Library/" + Name.helper, back: $1) }
       log("도우미 바꾸기 \(ok ?? false)")
@@ -91,7 +114,7 @@ final class Keeper {
   // MARK: 살펴보기
   /// 도우미가 있으면 맥 전체 것까지, 없으면 볼 수 있는 것만 본다
   private func look() {
-    if Self.ready, let d: Data = ask({ $0.look($1) }), let l = try? JSONDecoder().decode([Item].self, from: d) { more = l.compactMap(\.new); Table.more = more.map(\.prog); items = l.filter { $0.id != Item.own }; mine = l.first { $0.id == Item.own }?.mem ?? 0 } else { items = Find.fill(Find.look(home: NSHomeDirectory())) }
+    if Self.ready, !shut || link != nil, let d: Data = ask({ $0.look($1) }), let l = try? JSONDecoder().decode([Item].self, from: d) { more = l.compactMap(\.new); Table.more = more.map(\.prog); items = l.filter { $0.id != Item.own }; mine = l.first { $0.id == Item.own }?.mem ?? 0 } else { items = Find.fill(Find.look(home: NSHomeDirectory())) }
     start = Find.began(); span()
   }
   /// 켜 두기로 한 것이 옆 자리에 열려 있으면 원래 자리에서 받아 이어 준다. 은행을 쓰는 중일 수 있어서 껐다 켜지 않는다. 우리 앱이 끝나면 도우미가 원래 자리로 되돌린다
@@ -104,7 +127,7 @@ final class Keeper {
     }
   }
   /// new는 창을 새로 열 때. 지난번에 삭제했다는 말은 치운다
-  func refresh(new: Bool = false) { q.async { if new { self.good = nil; self.scan() }; self.look(); self.weigh(); self.tell() } }
+  func refresh(new: Bool = false) { q.async { if new { self.good = nil; self.scan() }; if self.shut, self.link == nil { self.open() }; self.look(); self.weigh(); if self.shut, self.misses == 0 { self.settle() } else { self.tell() } } }
   /// 저장 공간과 건드리지 않는 것. 창이나 메뉴를 열 때만 본다
   private func weigh() { disk = [:]; for i in items { if let p = Table.by(i.id) { disk[p.id] = Drop.size(p, home: NSHomeDirectory()) } }; others = Others.names() }
 
@@ -115,8 +138,11 @@ final class Keeper {
     // 꺼 두는 중이 아닌데 도우미가 꺼 둔 것이 있으면 모두 켠다. 모두 끄기를 누르자마자 전원이 나가면 설정만 사라져서 은행이 안 되는 채로 남는다
     guard going else { if Self.ready, !sound { sound = true; let ok: Bool? = ask { $0.leave($1) }; log("꺼 두는 중이 아님 \(ok ?? false)") }; look(); tell(); return }
     sound = true
-    guard Self.ready else { note = "도우미가 없어졌어요. \"모두 끄기\"를 다시 눌러 주세요."; going = false; look(); tell(); return }
+    guard Self.ready else { note = "맥 암호를 한 번 더 입력해야 해요. \"모두 끄기\"를 다시 눌러 주세요."; going = false; look(); tell(); return }
+    if shut, link == nil { open() }
     look()
+    if misses > 0 { if misses >= 3 { block() }; later(); tell(); return }
+    if shut { shut = false; log("도우미가 다시 켜짐") }
     var off: [Prog] = [], on: [String] = []
     for i in items where !i.left {
       guard let p = Table.by(i.id), p.id != trying, !line.contains(where: { $0.id == p.id }) else { continue }
@@ -132,7 +158,7 @@ final class Keeper {
     let new = off.filter(untried), old = off.filter { p in !new.contains { $0.id == p.id } }
     if !old.isEmpty { rest(old) }
     if !on.isEmpty { look() }
-    beat(); watch(); if !new.isEmpty { test(new) }; tell()
+    beat(); watch(); if !new.isEmpty { test(new) }; tell(); ahead(every: 1200, .utility)
   }
   private func gate(_ p: Prog) -> Gate {
     if let g = gates[p.id] { return g }
@@ -141,9 +167,12 @@ final class Keeper {
   private func make(_ p: Prog) -> Gate {
     if let b = bridge.removeValue(forKey: p.id) { b.q.sync { b.stop() } }
     let g = Gate(p, q: DispatchQueue(label: "bank.gate." + p.id), wake: { [weak self] p, back in
-      self?.q.async { guard let s = self else { return back(false) }; let t = Date(), r: [String]? = s.ask { $0.wake([p.id], back: $1) }; if r == [p.id] { s.woke.insert(p.id) }; s.log("\(p.id) 켬 \(r ?? []) \(Int(Date().timeIntervalSince(t) * 1000))ms"); back(r == [p.id]) }
+      self?.warm(p)
+      self?.q.async { guard let s = self else { return back(false) }; let t = Date()
+        let r: [String]? = s.ask { s.level < 6 ? $0.wake([p.id], back: $1) : $0.rouse([p.id], back: $1) }; if r == [p.id] { s.woke.insert(p.id) }; s.log("\(p.id) 켬 \(r ?? []) \(Int(Date().timeIntervalSince(t) * 1000))ms"); back(r == [p.id]) }
     }, changed: { [weak self] g, st in self?.q.async { self?.moved(g, st) } })
-    g.stuck = { [weak self] in self?.q.async { guard let s = self, s.gates[p.id] != nil else { return }; s.log("\(p.id) 자리를 못 잡아서 켜 둔다"); s.stuck.insert(p.id); s.note = "\(p.name) 연결 번호를 다른 프로그램이 쓰고 있어서 켜 두었어요."; s.settle() } }
+    g.stuck = { [weak self] in self?.q.async { guard let s = self, s.gates[p.id] != nil else { return }; s.log("\(p.id) 자리를 못 잡아서 켜 둔다"); s.stuck.insert(p.id); s.note = "\(p.name) 프로그램은 다른 앱과 겹쳐서 계속 켜 두었어요."; s.settle() } }
+    g.bare = { [weak self] in self?.q.async { guard let s = self else { return }; let n: Int? = s.ask { $0.hello(Bundle.main.bundlePath, back: $1) }; s.log("보조 주소 다시 만듦 \(n ?? 0)") } }
     // 켜졌는데 아무 데도 안 듣고 있으면 꺼 둔다. 사이트가 다시 부르면 새로 켠다. 볼 수 없는 것(관리자 것)과 다른 자리에서 듣는 새 판은 건드리지 않는다
     g.dead = { [weak self] in self?.q.async {
       guard let s = self, s.gates[p.id] === g, g.q.sync(execute: { g.state }) == .awake, !p.jobs.contains(where: \.sys) || p.id == "astx" else { return }
@@ -152,6 +181,28 @@ final class Keeper {
     } }
     return g
   }
+  /// 오래 꺼 둔 것은 켜는 순간 필요한 파일을 한꺼번에 읽어 준다. 그러지 않으면 사이트가 기다리다 포기한다
+  private let sheets = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path ?? NSTemporaryDirectory()) + "/" + Name.app + "/warm"
+  /// 하나를 부르면 곧 다른 것도 부른다(신한은행은 안랩 다음에 INISAFE). 그래서 그것부터 읽고 나머지도 이어서 읽는다
+  private func warm(_ p: Prog) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let t = Date(), home = NSHomeDirectory(), n = Warm.load([p], home: home, dir: self.sheets); self.log("\(p.id) 미리 읽음 \(n)MB \(Int(Date().timeIntervalSince(t) * 1000))ms")
+      self.q.async { self.ahead(every: 60, .userInitiated) }
+    }
+  }
+  private var warmed = -1e9
+  /// 꺼 둔 것들이 쓸 부분을 미리 읽는다. 맥을 켠 뒤, 브라우저를 새로 켤 때, 오래 쉬었다 돌아왔을 때, 하나가 켜졌을 때만. every초 안에 했으면 안 한다. q에서만 부른다
+  private func ahead(every: Double, _ how: DispatchQoS.QoSClass) {
+    guard going, auto, !ProcessInfo.processInfo.isLowPowerModeEnabled || how == .userInitiated, Awake.now - warmed > (set.object(forKey: "pace") == nil ? every : set.double(forKey: "pace")) else { return } // pace는 시험용
+    let l = gates.values.filter { g in g.q.sync { g.state == .rest } }.map(\.prog).sorted { $0.id < $1.id }
+    guard !l.isEmpty else { return }
+    warmed = Awake.now
+    DispatchQueue.global(qos: how).async { let t = Date(), n = Warm.load(l, home: NSHomeDirectory(), dir: self.sheets, ways: how == .utility ? 4 : 8); self.log("모두 미리 읽음 \(n)MB \(Int(Date().timeIntervalSince(t) * 1000))ms") }
+  }
+  /// 브라우저를 켰거나(new) 다시 앞에 띄웠을 때 부른다. 이미 떠 있던 것은 한 시간에 한 번만
+  func near(new: Bool) { q.async { self.ahead(every: new ? 1200 : 3600, .utility) } }
+  /// 이 판에서 처음 켜졌으면 무엇을 읽었는지 적어 둔다
+  private func jotdown(_ p: Prog) { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4) { if !Warm.has(p, home: NSHomeDirectory(), dir: self.sheets) { let n = Warm.save(p, home: NSHomeDirectory(), dir: self.sheets); self.log("\(p.id) 읽은 곳 적음 \(n)MB") } } }
   /// 사이트가 불러서 막 켠 것
   private var woke = Set<String>()
   private func moved(_ g: Gate, _ s: Gate.State) {
@@ -159,13 +210,14 @@ final class Keeper {
     log("\(g.prog.id) \(s)")
     if trying == g.prog.id { return } // 껐다 켜 보는 중이다. 화면과 기록에는 끝난 다음에 적는다
     if let i = items.firstIndex(where: { $0.id == g.prog.id }) { if s != .leaving { items[i].on = s == .awake || s == .waking } } // 끄는 것은 rest가 적는다. 뒤늦게 온 "끄는 중"이 덮어쓰면 기록이 한 줄 더 생긴다
-    if s == .awake { last[g.prog.id] = Date().timeIntervalSince1970; start[g.prog.id] = Proc.now(g.prog); beat(); if woke.remove(g.prog.id) != nil { say(true, [g.prog.id]); mates() } }
+    if s == .awake { last[g.prog.id] = Date().timeIntervalSince1970; start[g.prog.id] = Proc.now(g.prog); jotdown(g.prog); beat(); if woke.remove(g.prog.id) != nil { say(true, [g.prog.id]); mates() } }
     tell()
   }
   /// 듣는 자리가 없어서 스스로는 못 켜는 것(TouchEn). 꺼 두기로 고르셨으면 다른 것이 켜질 때 같이 켠다
   private func mates() {
     let l = gates.values.filter { g in g.prog.doors.isEmpty && g.q.sync { g.state == .rest } }
     guard !l.isEmpty else { return }
+    l.forEach { warm($0.prog) }
     let r: [String] = ask { $0.wake(l.map(\.prog.id), back: $1) } ?? []; log("같이 켬 \(r)")
     for g in l where r.contains(g.prog.id) { g.q.sync { g.on() } }
   }
@@ -192,10 +244,13 @@ final class Keeper {
     }
     if !still { say(false, had) }
   }
-  /// 사이트와 지금 이어져 있나
-  private func using(_ p: Prog) -> Bool {
-    let ports = Set(taught(p).doors.flatMap { [$0.port] + $0.moves })
-    return Proc.of(p).contains { Proc.busy($0.pid, ports) }
+  private func ports(_ p: Prog) -> Set<Int> { Set(taught(p).doors.flatMap { [$0.port] + $0.moves }) }
+  /// 지금 쓰거나 방금 쓴 번호. 짧게 부르고 끊는 사이트는 이것으로만 알 수 있다
+  private func lately(_ l: [Prog]) -> Set<Int> { let n = Array(Set(l.flatMap(ports))); return n.isEmpty || level < 6 || shut ? [] : Set(ask { $0.used(n, back: $1) } ?? []) }
+  /// 사이트와 지금 이어져 있거나 방금 이어졌나
+  private func using(_ p: Prog, _ seen: Set<Int>? = nil) -> Bool {
+    let ports = ports(p)
+    return !(seen ?? lately([p])).isDisjoint(with: ports) || Proc.of(p).contains { Proc.busy($0.pid, ports) }
   }
 
   // MARK: 껐다 켜 보기
@@ -253,7 +308,7 @@ final class Keeper {
             ok = good.allSatisfy { $0 }
           } else { ok = Knock.touch(plan[0].port, wait: 15) { g.q.sync { g.found } } } }
           let took = Awake.now - at
-          if ok { usleep(plan.count > 1 ? 1_200_000 : 200_000) } // 다른 자리까지 다 열 틈
+          if ok { usleep(plan.count > 1 ? 1_200_000 : 200_000); if !Warm.has(p, home: NSHomeDirectory(), dir: self.sheets) { Warm.save(p, home: NSHomeDirectory(), dir: self.sheets) } } // 다른 자리까지 다 열 틈
           self.q.async { if t == self.round { self.judge(p, g, plan, ears, n, t, ok, took) } }
         }
       }
@@ -293,7 +348,7 @@ final class Keeper {
   private var more: [New] = [], fresh: [New] = [], judged: [String: (Bool, Double)] = [:], looking = false
   /// 은행 프로그램은 웹 사이트가 말을 걸 수 있게 자기 인증서를 맥 전체에 심어 둔다. 그 인증서로 답하는 것만 고른다
   func scan() {
-    guard Self.ready, going, !old, !looking, trying == nil, let d: Data = ask({ $0.others($1) }), let l = try? JSONDecoder().decode([New].self, from: d) else { return }
+    guard Self.ready, going, !old, !shut, !looking, trying == nil, let d: Data = ask({ $0.others($1) }), let l = try? JSONDecoder().decode([New].self, from: d) else { return }
     let had = judged, now = Awake.now, key = { (n: New) in n.id + Find.stamp(n.prog, home: NSHomeDirectory()) }
     looking = true
     DispatchQueue.global(qos: .utility).async {
@@ -336,7 +391,8 @@ final class Keeper {
   private var seen = -1e9
   private func check() {
     let up = gates.values.filter { g in g.prog.id != trying && g.q.sync { g.state == .awake } }
-    for g in up { let (l, n) = g.q.sync { (g.last, g.live) }, u = n > 0 || using(g.prog); seen = max(seen, u ? Awake.now : l); if u { log("쓰는 중 \(g.prog.id) \(n)") } }
+    let near = lately(up.map(\.prog))
+    for g in up { let (l, n) = g.q.sync { (g.last, g.live) }, u = n > 0 || using(g.prog, near); seen = max(seen, u ? Awake.now : l); if u { log("쓰는 중 \(g.prog.id) \(n)") } }
     if !up.isEmpty, Awake.now - seen > idle {
       log("쓰지 않아서 끈다"); look()
       let new = up.map(\.prog).filter { learned[$0.id] != nil && untried($0) }, old = up.map(\.prog).filter { p in !new.contains { $0.id == p.id } } // 쓰는 동안 새 판이 된 것은 다시 해 본다
@@ -381,7 +437,7 @@ final class Keeper {
       var e: NSDictionary?
       NSAppleScript(source: "do shell script \"/bin/sh -c \" & quoted form of \(q(Setup.script)) & \" install \" & quoted form of \(q(Bundle.main.bundlePath)) with prompt \"보안 프로그램을 관리하려면 맥 암호가 필요해요.\" with administrator privileges")?.executeAndReturnError(&e)
       if e == nil { shown.old = false; self.q.async { self.link?.invalidate(); self.link = nil; self.old = false } }
-      if let e { log("깔기 \(e)"); say((e[NSAppleScript.errorNumber] as? Int) == -128 ? nil : "준비하지 못했어요. 앱을 다시 열어 해 보세요."); return false }
+      if let e { log("깔기 \(e)"); say((e[NSAppleScript.errorNumber] as? Int) == -128 ? nil : "준비하지 못했어요. 앱을 껐다 켠 뒤 다시 해 주세요."); return false }
     }
     return true
   }
@@ -394,9 +450,9 @@ final class Keeper {
       self.halt(); self.busy = true; self.good = nil; self.look(); let off = self.items.filter { !$0.on && !$0.left }.map(\.id)
       for g in self.gates.values { g.q.sync { g.stop() } }
       self.gates = [:]; self.beat(); self.fresh = []
-      let ok: Bool? = Self.ready ? self.ask { $0.leave($1) } : true
+      let ok: Bool? = Self.ready && !self.shut ? self.ask { $0.leave($1) } : true
       self.log("모두 켬 \(ok ?? false)")
-      if ok != true { self.note = "켜지 못한 것이 있어요. 맥을 다시 시동하면 켜져요." }
+      if ok != true { self.note = "켜지 못한 것이 있어요. 맥을 재시동하면 켜져요." }
       Thread.sleep(forTimeInterval: 0.6)
       self.look(); self.busy = false; self.say(true, off.filter { id in self.items.contains { $0.id == id && $0.on } }, all: true); self.tell(); DispatchQueue.main.async(execute: done)
       for s in [5.0, 60] { self.q.asyncAfter(deadline: .now() + s) { if !self.going { self.look(); self.tell() } } } // 막 켜졌을 때는 메모리를 덜 쓰고 있어서 다시 잰다
@@ -429,7 +485,7 @@ final class Keeper {
     var s = Sight()
     let mb = { (n: Int) in Int((Double(n) / 1_048_576).rounded()) }, w = was, t = last
     for i in items { if let p = Table.by(i.id) { let r = Row(id: p.id, name: p.name, what: p.what, on: i.on, keep: keep(p), sure: p.sure, since: i.since, bad: failed.contains(p.id), mem: mb(i.on ? Int(i.mem) : w[i.id] ?? 0), disk: Int((Double(disk[i.id] ?? 0) / 1_000_000).rounded()), began: i.on ? start[i.id] : nil, last: t[i.id]); if i.left { s.left.append(r) } else { s.rows.append(r) } } }
-    s.going = going; s.busy = busy || trying != nil; s.more = more; s.fresh = fresh; s.old = old; s.steps = count; s.step = trying == nil ? 0 : count - line.count; s.cutting = cutting; s.auto = auto; s.note = note; s.good = good; s.others = others; s.runs = Array(runs.all.prefix(100)); s.tell = tells
+    s.going = going; s.busy = busy || trying != nil; s.more = more; s.fresh = fresh; s.old = old; s.shut = shut; s.steps = count; s.step = trying == nil ? 0 : count - line.count; s.cutting = cutting; s.auto = auto; s.note = note; s.good = good; s.others = others; s.runs = Array(runs.all.prefix(100)); s.tell = tells
     s.using = mb(items.reduce(0) { $0 + ($1.on ? Int($1.mem) : 0) })
     // 우리 앱과 도우미가 쓰는 만큼은 뺀다
     s.less = going ? max(0, mb(items.reduce(0) { n, i in n + (i.on || i.left ? 0 : w[i.id] ?? 0) } - Int(mine + Proc.mem(getpid())))) : 0

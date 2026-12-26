@@ -9,6 +9,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// 메뉴가 펼쳐져 있나. 그동안에는 말풍선을 띄우지 않는다
   var lit = false
 
+  /// 맥은 창 없는 앱을 재워서 짧게 기다리는 일을 몇 초씩 미룬다. 그러면 사이트가 답을 못 받고 포기한다. 맥이 잠자는 것은 막지 않는다
+  let alert = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "은행 사이트가 부르는 것을 기다린다")
+
   func applicationDidFinishLaunching(_ n: Notification) {
     let m = NSMenu(); m.delegate = self; m.autoenablesItems = false; item.menu = m
     k.changed = { [weak self] in self?.show() }
@@ -23,6 +26,12 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     k.stale = { [weak self] in guard let s = self, s.panel.run == nil, !s.lit else { return }; s.bubble.ask("업데이트를 마쳐 주세요", "맥 암호를 한 번 입력하면 돼요", "눌러서 계속해 주세요", from: s.item.button) }
     icon(false)
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.k.q.asyncAfter(deadline: .now() + 5) { self?.k.settle() } }
+    for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didActivateApplicationNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] x in
+        guard let s = self, let u = (x.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleURL, s.browsers.contains(u.standardizedFileURL.path) else { return }
+        s.k.near(new: n == NSWorkspace.didLaunchApplicationNotification)
+      }
+    }
     k.q.async { self.k.settle() }
     k.q.asyncAfter(deadline: .now() + (k.set.object(forKey: "scan") as? Double ?? Double(k.set.string(forKey: "scan") ?? "") ?? 60)) { self.k.scan() } // 맥을 막 켰으면 다 뜰 때까지 기다린다
     if !k.set.bool(forKey: "started") { k.set.set(true, forKey: "started"); open() } else if k.set.bool(forKey: "show") { open() }
@@ -39,6 +48,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     #endif
   }
+  /// 웹 주소를 열 수 있는 앱 모두. 이름을 적어 두지 않고 맥에 물어본다
+  private lazy var browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://seisalab.com")!).map(\.standardizedFileURL.path))
   func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows f: Bool) -> Bool { open(); return false }
 
   func open() { turn += 1; let new = panel.run == nil; if new { panel.start() } else { panel.yield() }; k.refresh(new: new); show() }
@@ -104,6 +115,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "adopt": k.adopt(a.id, keep: a.on)
     case "upgrade": k.upgrade()
     case "login": try? a.on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+    case "settings": SMAppService.openSystemSettingsLoginItems()
     case "quit": quit()
     default: break
     }

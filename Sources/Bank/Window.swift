@@ -7,13 +7,14 @@ enum Words {
   static func title(_ s: Sight) -> String {
     if s.rows.isEmpty { return "은행, 관공서용 보안 프로그램이 없어요" }
     if s.busy { return s.cutting ? "삭제하는 중이에요" : s.going ? "끄는 중이에요" : "켜는 중이에요" }
-    if !s.going { let n = s.rows.filter(\.on).count; return n == 0 ? "켜져 있는 것이 없어요" : "\(n)개가 켜져 있어요" }
+    if !s.going || s.shut { let n = s.rows.filter(\.on).count; return n == 0 ? "켜져 있는 것이 없어요" : "\(n)개가 켜져 있어요" }
     if !s.on.isEmpty { return "\(s.on.count)개를 켰어요" }
     return "\(s.rows.filter { !$0.keep }.count)개를 꺼 두었어요"
   }
   static func menu(_ s: Sight) -> String {
     if s.rows.isEmpty { return "은행이나 관공서 사이트에서 설치하면 여기에 나와요" }
     if s.busy { return s.step > 0 ? "다시 잘 켜지는지 확인하고 있어요 (\(s.step)/\(s.steps))" : "잠시만 기다려 주세요" }
+    if s.going, s.shut { return "시스템 설정에서 이 앱의 백그라운드 실행을 켜 주세요" }
     if !s.going { return "메모리 \(s.using)MB를 쓰고 있어요" }
     if !s.on.isEmpty { return "사이트를 닫고 10분쯤 지나면 꺼져요" }
     return s.auto ? "은행이나 관공서 사이트를 열면 켜져요" : "사이트를 열기 전에 모두 켜기를 눌러 주세요"
@@ -21,6 +22,7 @@ enum Words {
   static func sub(_ s: Sight) -> String {
     if s.rows.isEmpty { return "은행이나 관공서 사이트에서 설치하면 여기에 나와요." }
     if s.busy { return s.step > 0 ? "다시 잘 켜지는지 하나씩 확인하고 있어요. (\(s.step)/\(s.steps))" : "잠시만 기다려 주세요." }
+    if s.going, s.shut { return "지금은 은행 프로그램을 끄지 않고 그대로 두고 있어요." }
     if !s.going { return "안 쓸 때도 메모리 \(s.using)MB를 쓰고 있어요." + (s.could > 0 ? " 모두 끄면 약 \(s.could)MB가 절약되고, 은행이나 관공서 사이트를 열면 켜져요." : "") }
     if !s.on.isEmpty { return "사이트를 닫고 10분쯤 지나면 꺼져요." }
     let less = s.less > 0 ? " 메모리 \(s.less)MB를 절약하고 있어요." : ""
@@ -119,7 +121,13 @@ struct Main: View {
             Text("설치 날짜").frame(width: Wide.day, alignment: .leading); Text("마지막 실행").frame(width: Wide.last, alignment: .leading); Text(cut ? "저장 공간" : "메모리").frame(width: Wide.mem, alignment: .trailing); if !cut { Color.clear.frame(width: Wide.pick, height: 1) }
           }.font(.callout).foregroundStyle(.secondary).padding(.vertical, 6).accessibilityHidden(true)
           Divider()
-          if !cut, s.old, s.going {
+          if !cut, s.shut, s.going {
+            HStack(spacing: 12) {
+              Image(systemName: "gearshape").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 28)
+              Text("시스템 설정에서 이 앱의 백그라운드 실행이 꺼져 있어요. 다시 켜 주세요"); Spacer(minLength: 0); Button("설정 열기") { b.say(Ask(what: "settings")) }
+            }.padding(.vertical, 11); Divider().padding(.leading, 40)
+          }
+          if !cut, s.old, s.going, !s.shut {
             HStack(spacing: 12) {
               Image(systemName: "arrow.down.circle").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 28)
               Text("업데이트를 마치려면 맥 암호를 한 번 입력해 주세요"); Spacer(minLength: 0); Button("계속") { b.say(Ask(what: "upgrade")) }

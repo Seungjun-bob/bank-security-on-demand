@@ -22,11 +22,13 @@ struct Sight: Codable, Equatable {
   var more: [New] = [], fresh: [New] = [], step = 0, steps = 0
   /// 업데이트를 마치려면 맥 암호가 있어야 하나
   var old = false
+  /// 도우미가 꺼져 있나(시스템 설정에서 백그라운드 실행을 끔)
+  var shut = false
   /// note는 안 된 일(빨간 글), good은 된 일, others는 건드리지 않는 보안 프로그램
   var on: [Row] { rows.filter { $0.on && !$0.keep } }
   /// 모두 켜기, 모두 끄기를 누를 수 있나
   /// 하나씩 껐다 켜 보는 동안에도 모두 켜기는 누를 수 있다
-  func can(on: Bool) -> Bool { (!busy || on && step > 0) && (on ? going || rows.contains { !$0.on } : !going || !self.on.isEmpty) }
+  func can(on: Bool) -> Bool { !(going && shut) && (!busy || on && step > 0) && (on ? going || rows.contains { !$0.on } : !going || !self.on.isEmpty) }
 }
 /// 창에서 누른 것
 struct Ask: Codable { var what: String, id = "", on = false }

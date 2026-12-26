@@ -18,6 +18,8 @@ ID=com.seisalab.bank.helper; T=/Library/PrivilegedHelperTools/$ID; P=/Library/La
 X
 /usr/sbin/chown root:wheel "$P"; /bin/chmod 644 "$P"
 /bin/launchctl bootout system/$ID 2>/dev/null || true
+# 옛 도우미는 꺼 둔 프로그램을 켜고 끝나느라 몇 초 걸린다. 다 끝난 다음에 올려야 한다
+n=0; while [ $n -lt 100 ] && /bin/launchctl print system/$ID >/dev/null 2>&1; do /bin/sleep 0.2; n=$((n+1)); done
 /bin/launchctl enable system/$ID
 /bin/launchctl bootstrap system "$P"
 """#

@@ -46,6 +46,8 @@ public enum Proc {
     guard let t = info(p)?.kp_proc.p_starttime else { return nil }
     return t.tv_sec > 0 ? Double(t.tv_sec) + Double(t.tv_usec) / 1e6 : nil
   }
+  /// 인텔용으로 돌고 있나(P_TRANSLATED)
+  static func intel(_ p: pid_t) -> Bool { (info(p)?.kp_proc.p_flag ?? 0) & 0x20000 != 0 }
   static func info(_ p: pid_t) -> kinfo_proc? {
     var k = kinfo_proc(), n = MemoryLayout<kinfo_proc>.stride, m = [CTL_KERN, KERN_PROC, KERN_PROC_PID, p]
     return sysctl(&m, 4, &k, &n, nil, 0) == 0 && n > 0 ? k : nil
@@ -73,6 +75,27 @@ public enum Proc {
   }
   /// 이 포트로 이어져 있는 연결이 있나
   public static func busy(_ p: pid_t, _ ports: Set<Int>) -> Bool { any(p) { $0.tcpsi_state == TSI_S_ESTABLISHED && ports.contains(Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: $0.tcpsi_ini.insi_lport)))) } }
+  /// 이 맥 안에서 지금 이어져 있거나 방금 끊은 포트. 짧게 부르고 끊는 사이트도 맥에 30초쯤 흔적이 남는다. 관리자가 아니면 자기 것만 보인다
+  public static func recent(_ ports: Set<Int>) -> Set<Int> {
+    var n = 0; guard sysctlbyname("net.inet.tcp.pcblist64", nil, &n, nil, 0) == 0, n > 0 else { return [] }
+    n += 16384; var b = [UInt8](repeating: 0, count: n) // 재고 읽는 사이에 늘 수 있다
+    guard sysctlbyname("net.inet.tcp.pcblist64", &b, &n, nil, 0) == 0 else { return [] }
+    return b.withUnsafeBytes { r in
+      var at = 0, got = Set<Int>(); let head = MemoryLayout<xinpgen>.size, one = MemoryLayout<xtcpcb64>.size
+      while at + 4 <= n {
+        let l = Int(r.loadUnaligned(fromByteOffset: at, as: UInt32.self)); guard l > 0 else { break }
+        if l > head, l >= one, at + one <= n {
+          let t = r.loadUnaligned(fromByteOffset: at, as: xtcpcb64.self), i = t.xt_inpcb
+          if t.t_state >= 4, t.t_state != 5 { // 이어짐(ESTABLISHED)부터 끊은 뒤(TIME_WAIT)까지. 상대가 끊었는데 프로그램이 안 치운 것(CLOSE_WAIT)은 언제까지고 남아서 뺀다
+            let here = i.inp_vflag & UInt8(INP_IPV4) != 0 ? i.inp_dependfaddr.inp46_foreign.ia46_addr4.s_addr & 0xff == 127 : withUnsafeBytes(of: i.inp_dependfaddr.inp6_foreign) { $0.dropLast().allSatisfy { $0 == 0 } && $0.last == 1 }
+            if here { for p in [Int(UInt16(bigEndian: i.inp_lport)), Int(UInt16(bigEndian: i.inp_fport))] where ports.contains(p) { got.insert(p) } }
+          }
+        }
+        at += l
+      }
+      return got
+    }
+  }
   /// 어디서든 듣고 있나
   public static func hears(_ p: pid_t) -> Bool { any(p) { $0.tcpsi_state == TSI_S_LISTEN } }
   /// 듣고 있는 자리. 관리자 것은 관리자만 볼 수 있다
