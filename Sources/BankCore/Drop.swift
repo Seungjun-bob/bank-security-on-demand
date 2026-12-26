@@ -78,7 +78,8 @@ public enum Drop {
   public static func erase(_ p: Prog, home: String, bin: String) -> [String] {
     let f = FileManager.default, d = bin + "/" + UUID().uuidString
     var bad: [String] = [], went: [(from: String, to: String)] = []
-    guard (try? f.createDirectory(atPath: d, withIntermediateDirectories: true)) != nil else { return [d] }
+    guard (try? f.createDirectory(atPath: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return [d] }
+    chmod(bin, 0o700) // 지우는 사이에 다른 사람이 안을 바꿔치지 못하게 한다
     for (n, x) in files(p, home: home).enumerated() where there(x) {
       if safe(x), rename(x, "\(d)/\(n)") == 0 { went.append((x, "\(d)/\(n)")) } else { bad.append(x); break }
     }
@@ -93,6 +94,18 @@ public enum Drop {
   }
   /// 잠긴 파일의 잠금을 푼다. 옮겨 놓은 것에만 쓴다
   public static func unlock(_ d: String) { lchflags(d, 0); if let e = FileManager.default.enumerator(atPath: d) { for case let x as String in e { lchflags(d + "/" + x, 0) } } }
+}
+
+/// 파일 내용만 새 파일로 옮긴다. FileManager.copyItem은 권한 목록(ACL)까지 옮겨서, 누구나 쓸 수 있게 해 둔 파일을 넘기면 관리자 자리에 그대로 앉는다
+public enum Fresh {
+  public static func copy(_ from: String, to: String) -> Bool {
+    let r = open(from, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); guard r >= 0 else { return false }; defer { close(r) }
+    var s = stat(); guard fstat(r, &s) == 0, s.st_mode & S_IFMT == S_IFREG, s.st_size > 0, s.st_size < 64 << 20 else { return false }
+    unlink(to); let w = open(to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600); guard w >= 0 else { return false }; defer { close(w) }
+    var b = [UInt8](repeating: 0, count: 1 << 16), n = 0
+    while true { let k = read(r, &b, b.count); if k == 0 { break }; guard k > 0, write(w, b, k) == k else { unlink(to); return false }; n += k; if n >= 64 << 20 { unlink(to); return false } }
+    return fsync(w) == 0
+  }
 }
 
 /// 우리가 건드리지 않는 보안 프로그램. 맥에 등록된 네트워크와 보안 확장에서 읽는다(회사 VPN, 백신, 회사 보안)

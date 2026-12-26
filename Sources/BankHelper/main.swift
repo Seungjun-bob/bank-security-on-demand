@@ -72,6 +72,13 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
     return !l.isEmpty && l.allSatisfy(loaded)
   }
   func all() { for id in note.asleep { if let p = Table.by(id) { _ = up(p, keep: false) } }; note.asleep = []; save(); alias(false) }
+  /// 우리 앱이 원래 자리를 지키는 동안 켜져서 옆 자리에 열린 것을 껐다 켜서 되돌린다. 앱이 없을 때만 한다. 앱이 있으면 앱이 이어 준다
+  func straight() {
+    for i in Find.look(home: home) where i.on && !i.left {
+      guard let p = Table.by(i.id), Learn.strayed(p.doors, i.ears ?? []), down(p) else { continue }
+      _ = up(p, keep: false)
+    }
+  }
   /// 진짜가 연 자리로 이어 줄 주소. 이 맥 안에서만 쓴다
   func alias(_ on: Bool) { run("/sbin/ifconfig", on ? ["lo0", "alias", "127.0.0.2", "netmask", "255.0.0.0"] : ["lo0", "-alias", "127.0.0.2"]) }
 
@@ -86,6 +93,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
       guard let self, self.friends == 0 else { return }
       guard self.someone else { return self.watch(after: 60) }
       if !self.note.asleep.isEmpty { self.all() }
+      self.straight()
       if !self.note.app.isEmpty, !FileManager.default.fileExists(atPath: self.note.app) { self.bye() } else { self.watch(after: 600) }
     }
     t.resume(); timer = t
@@ -115,11 +123,11 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
   func wake(_ ids: [String], back: @escaping ([String]) -> Void) { q.async { self.alias(true); back(ids.filter { Table.by($0).map { self.up($0, keep: true) } ?? false }) } }
   func leave(_ back: @escaping (Bool) -> Void) { q.async { self.all(); back(true) } }
   func others(_ back: @escaping (Data) -> Void) { q.async { let had = Set(Table.more.map(\.id)); back((try? JSONEncoder().encode(New.look(home: self.home).filter { !had.contains($0.id) })) ?? Data()) } }
-  /// 앱이 준 것은 이름표뿐이다. 자리, 회사 서명, 회사 보안인지는 여기서 다시 본다
+  /// 앱이 준 것은 이름표뿐이다. 자리, 회사 서명, 회사 보안인지, 은행 프로그램처럼 심어 둔 인증서로 답하는지까지 여기서 다시 본다
   func adopt(_ id: String, back: @escaping (Bool) -> Void) {
     q.async {
       if Table.by(id) != nil { return back(true) }
-      guard var n = New.look(home: self.home).first(where: { $0.id == id }) else { return back(false) }
+      guard var n = New.look(home: self.home).first(where: { $0.id == id }), Knock.bank(n.ears, Knock.planted()) else { return back(false) }
       n.ears = []; self.note.more = (self.note.more ?? []).filter { $0.home != n.home } + [n]; self.save(); Table.more = self.note.more!.map(\.prog); back(true)
     }
   }
@@ -166,8 +174,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
   func renew(_ from: String, back: @escaping (Bool) -> Void) {
     q.async {
       let t = Name.tool + ".new"
-      try? FileManager.default.removeItem(atPath: t)
-      guard (try? FileManager.default.copyItem(atPath: from, toPath: t)) != nil, Drop.plain(t), Helper.ours(t), chown(t, 0, 0) == 0, chmod(t, 0o755) == 0, rename(t, Name.tool) == 0 else { try? FileManager.default.removeItem(atPath: t); return back(false) }
+      guard Fresh.copy(from, to: t), Drop.plain(t), Helper.ours(t), chown(t, 0, 0) == 0, chmod(t, 0o755) == 0, rename(t, Name.tool) == 0 else { try? FileManager.default.removeItem(atPath: t); return back(false) }
       back(true)
       self.q.asyncAfter(deadline: .now() + 0.5) { exit(0) } // launchd가 새 것으로 다시 켠다
     }
@@ -175,7 +182,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, Work {
   static func ours(_ f: String) -> Bool {
     var c: SecStaticCode?, r: SecRequirement?
     guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: f) as CFURL, [], &c) == errSecSuccess, let c, SecRequirementCreateWithString(Name.rule(Name.helper) as CFString, [], &r) == errSecSuccess, let r else { return false }
-    return SecStaticCodeCheckValidity(c, SecCSFlags(rawValue: kSecCSStrictValidate), r) == errSecSuccess
+    return SecStaticCodeCheckValidity(c, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures), r) == errSecSuccess
   }
 }
 

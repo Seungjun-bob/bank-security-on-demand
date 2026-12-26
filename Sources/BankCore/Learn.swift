@@ -20,6 +20,10 @@ public struct Learn: Codable, Equatable {
     }
     return r
   }
+  /// 원래 자리를 두고 옆 자리에 열려 있나. 우리가 원래 자리를 지키는 동안 켜지면 이렇게 된다. 우리가 손을 떼면 원래 자리는 아무도 안 받는다
+  public static func strayed(_ doors: [Door], _ ears: [Ear]) -> Bool {
+    let p = Set(ears.map(\.port)); return doors.contains { d in !p.contains(d.port) && d.moves.contains(where: p.contains) }
+  }
   /// 다시 켜졌을 때도 연 자리만 남긴다. 그때그때 다르게 여는 자리는 지켜도 소용이 없다. 표에 있는 자리는 그대로 둔다
   public static func keep(_ plan: [Door], after: [Ear], known: [Door]) -> [Door] {
     let now = Set(after.map(\.port))
@@ -86,6 +90,8 @@ public enum Knock {
           let d = Data(base64Encoded: String(s[a.upperBound..<b.lowerBound]), options: .ignoreUnknownCharacters) else { return nil }
     return SecCertificateCreateWithData(nil, d as CFData)
   }
+  /// 듣는 자리 가운데 심어 둔 인증서로 답하는 곳이 있나
+  public static func bank(_ e: [Ear], _ planted: Set<Data>) -> Bool { e.prefix(8).contains { cert($0.port).map { ours($0, planted) } ?? false } }
   /// 맥 전체가 믿게 따로 심어 둔 인증서들의 이름
   public static func planted() -> Set<Data> {
     var l: CFArray?

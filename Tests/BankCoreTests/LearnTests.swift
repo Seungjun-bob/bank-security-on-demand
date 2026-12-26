@@ -14,6 +14,17 @@ final class LearnTests: XCTestCase {
     let a = Door(55920, .front, moves: [55921, 55922])
     XCTAssertEqual(Learn.plan([Ear(55921, any: true)], known: [a]), [a]); XCTAssertEqual(Learn.plan([Ear(55920, any: true), Ear(55921, any: true)], known: [a]), [a], "두 번 넣지 않는다")
   }
+  func testStrayed() { // 옆 자리에 열린 채 손을 떼면 사이트가 못 찾는다
+    let a = [Door(55920, .front, moves: [55921, 55922])]
+    XCTAssertTrue(Learn.strayed(a, [Ear(55921, any: true)])); XCTAssertFalse(Learn.strayed(a, [Ear(55920, any: true), Ear(55921, any: true)])); XCTAssertFalse(Learn.strayed(a, [])); XCTAssertFalse(Learn.strayed([Door(16107, .hand)], [Ear(16108, any: false)]))
+  }
+  func testBridge() { // 이미 옆 자리에 열린 진짜를 켜지도 끄지도 않고 원래 자리에서 이어 준다
+    let l = Net.listen(47222, six: false)!, q = DispatchQueue(label: "t"), src = DispatchSource.makeReadSource(fileDescriptor: l, queue: q)
+    src.setEventHandler { let c = accept(l, nil, nil); if c >= 0 { _ = write(c, "real", 4); close(c) } }; src.setCancelHandler { close(l) }; src.resume(); defer { src.cancel() }
+    let g = Gate(Prog(id: "t", name: "", what: "", team: "", home: [], jobs: [], doors: [Door(47221, .front, moves: [47222])], sure: true), q: DispatchQueue(label: "g"), wake: { _, b in XCTFail("켜라고 하면 안 된다"); b(false) }, changed: { _, _ in }); g.back = "127.0.0.1"
+    g.q.sync { g.on() }; usleep(200_000)
+    let s = Net.dial("127.0.0.1", 47221)!; _ = fcntl(s, F_SETFL, fcntl(s, F_GETFL) & ~O_NONBLOCK); var b = [UInt8](repeating: 0, count: 8); XCTAssertEqual(Darwin.read(s, &b, 8), 4); close(s); g.q.sync { g.stop() }
+  }
   func testKeep() { // 켤 때마다 달라지는 자리는 버린다
     let p = [Door(100, .hand), Door(200, .hand), Door(300, .front, moves: [301])]
     XCTAssertEqual(Learn.keep(p, after: [Ear(100, any: false), Ear(301, any: true)], known: []), [p[0], p[2]])
@@ -61,6 +72,15 @@ final class LearnTests: XCTestCase {
     let f = NSTemporaryDirectory() + UUID().uuidString; try FileManager.default.copyItem(atPath: "/Library/PrivilegedHelperTools/com.seisalab.bank.helper", toPath: f); defer { try? FileManager.default.removeItem(atPath: f) }
     XCTAssertEqual(Find.team(f), Name.team); let h = try FileHandle(forUpdating: URL(fileURLWithPath: f)); try h.seek(toOffset: 40000); let b = try h.read(upToCount: 1)!; try h.seek(toOffset: 40000); try h.write(contentsOf: Data([b[0] ^ 0xff])); try h.close()
     XCTAssertNil(Find.team(f), "실행 파일이 바뀌면 진짜로 안 본다")
+  }
+  func testFreshCopy() throws { // 도우미를 바꿀 때 내용만 옮긴다. 권한 목록이 따라오면 누구나 관리자 도우미를 고칠 수 있다
+    let d = NSTemporaryDirectory() + UUID().uuidString, a = d + "/a", b = d + "/b"; try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(atPath: d) }
+    func sh(_ c: String) throws -> String { let t = Process(), o = Pipe(); t.executableURL = URL(fileURLWithPath: "/bin/sh"); t.arguments = ["-c", c]; t.standardOutput = o; try t.run(); let x = o.fileHandleForReading.readDataToEndOfFile(); t.waitUntilExit(); return String(decoding: x, as: UTF8.self) }
+    try Data((0..<200_000).map { UInt8($0 % 251) }).write(to: URL(fileURLWithPath: a)); _ = try sh("/bin/chmod +a 'everyone allow write' '\(a)'; /bin/chmod 777 '\(a)'"); XCTAssertTrue(try sh("/bin/ls -le '\(a)'").contains("everyone allow write"))
+    XCTAssertTrue(Fresh.copy(a, to: b)); XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: a)), try Data(contentsOf: URL(fileURLWithPath: b)))
+    let l = try sh("/bin/ls -le '\(b)'"); XCTAssertFalse(l.contains("allow"), l); XCTAssertTrue(l.hasPrefix("-rw-------"), l)
+    symlink(a, d + "/s"); XCTAssertFalse(Fresh.copy(d + "/s", to: d + "/c"), "바로가기는 안 따라간다"); XCTAssertFalse(Fresh.copy(d + "/none", to: d + "/c"))
+    symlink(a, d + "/t"); XCTAssertTrue(Fresh.copy(b, to: d + "/t")); XCTAssertTrue(Drop.plain(d + "/t"), "미리 놓아 둔 바로가기를 따라 쓰지 않는다")
   }
   func testOldNote() throws { // 예전 앱과 도우미가 남긴 것도 읽힌다
     let i = try JSONDecoder().decode(Item.self, from: Data(#"{"id":"astx","on":true,"mem":1,"left":false}"#.utf8)); XCTAssertNil(i.ears); XCTAssertNil(i.new)

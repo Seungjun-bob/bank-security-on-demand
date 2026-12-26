@@ -6,14 +6,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=$(cat VERSION); APP="dist/BankKeeper.app"
 # TRY=1이면 시험용(명령으로 지우기 시험). 내놓지 않는다
-X=(); if [ -n "${TRY:-}" ]; then X=(-Xswiftc -DTRY --scratch-path .build/try); APP="dist/try/BankKeeper.app"; fi
+# 내놓는 판(RELEASE=1)이 아니면 DEV. 시험 스크립트가 누르는 것을 흉내 낼 수 있다(-do)
+X=(); if [ -n "${TRY:-}" ]; then X=(-Xswiftc -DTRY --scratch-path .build/try); APP="dist/try/BankKeeper.app"; elif [ -z "${RELEASE:-}" ]; then X=(-Xswiftc -DDEV --scratch-path .build/dev); fi
 swift build -c release --arch arm64 --arch x86_64 ${X[@]+"${X[@]}"} 2>&1 | grep -E 'error|warning|Compiling|Build' | tail -5
 BIN=$(swift build -c release --arch arm64 --arch x86_64 ${X[@]+"${X[@]}"} --show-bin-path)/Bank
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"; cp "$BIN" "$APP/Contents/MacOS/BankKeeper"
 # 관리자 도우미
 mkdir -p "$APP/Contents/Library"; cp "$(dirname "$BIN")/BankHelper" "$APP/Contents/Library/com.seisalab.bank.helper"
 # 보이는 이름은 한글, 디스크에 적히는 이름은 영어
-R="$APP/Contents/Resources"; mkdir -p "$R/ko.lproj"; cp art/install.sh art/AppIcon.icns "$R/"
+R="$APP/Contents/Resources"; mkdir -p "$R/ko.lproj"; cp art/AppIcon.icns "$R/"
+[ -n "${RELEASE:-}" ] || sed -n '/^  static let script = /,/^"""#/p' Sources/Bank/Setup.swift | sed '1d;$d' > "$R/install.sh" # 가상 맥에서 암호 창 없이 깔 때 쓴다
 printf '"CFBundleDisplayName" = "보안 프로그램 필요할 때만";\n"CFBundleName" = "보안 프로그램 필요할 때만";\n' > "$R/ko.lproj/InfoPlist.strings"
 UP=""
 if [ -n "${FEED:-}" ]; then

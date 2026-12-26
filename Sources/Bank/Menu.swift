@@ -20,6 +20,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
       s.bubble.say(on, ids, foot: on ? (all ? "모두 끄기를 누를 때까지 켜 둬요" : "사이트를 닫으면 다시 꺼져요\n설치하라고 나오면 새로고침하세요") : less > 0 && s.k.shown.on.isEmpty ? "메모리 \(less)MB를 절약하고 있어요" : "", from: s.item.button)
     }
     k.found = { [weak self] n in guard let s = self, s.panel.run == nil, !s.lit else { return }; s.bubble.ask(n, from: s.item.button) }
+    k.stale = { [weak self] in guard let s = self, s.panel.run == nil, !s.lit else { return }; s.bubble.ask("업데이트를 마쳐 주세요", "맥 암호를 한 번 입력하면 돼요", "눌러서 계속해 주세요", from: s.item.button) }
     icon(false)
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.k.q.asyncAfter(deadline: .now() + 5) { self?.k.settle() } }
     k.q.async { self.k.settle() }
@@ -27,6 +28,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if !k.set.bool(forKey: "started") { k.set.set(true, forKey: "started"); open() } else if k.set.bool(forKey: "show") { open() }
     update = Update { [weak self] in guard let s = self else { return false }; return s.panel.run == nil && !s.k.shown.busy && !(s.k.shown.going && !s.k.shown.on.isEmpty) }
     panel.closed = { [weak self] in self?.update?.poke() }
+    #if DEV || TRY // 내놓는 판에는 없다. 있으면 다른 프로그램이 우리 앱에 시켜 보안 프로그램을 끌 수 있다
     for (i, t) in (k.set.string(forKey: "do") ?? "").split(separator: ";").enumerated() { // 시험용: "begin;now;finish"처럼 누른 것을 흉내 낸다
       let p = t.split(separator: "|").map(String.init)
       DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i) * 3) { 
@@ -35,6 +37,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         self.hear(Ask(what: p[0], id: p.count > 1 ? p[1] : "", on: p.last == "1")) }
     }
+    #endif
   }
   func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows f: Bool) -> Bool { open(); return false }
 
@@ -99,6 +102,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "drop": k.drop(a.id.split(separator: ",").map(String.init))
     case "tidy": k.tidy(a.id)
     case "adopt": k.adopt(a.id, keep: a.on)
+    case "upgrade": k.upgrade()
     case "login": try? a.on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
     case "quit": quit()
     default: break

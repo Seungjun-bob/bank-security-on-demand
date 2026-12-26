@@ -1,11 +1,15 @@
+/// 관리자 도우미를 까는 명령. 파일로 두면 다른 프로그램이 바꿔 놓은 것을 관리자 권한으로 돌릴 수 있어서 앱 안에 넣어 둔다.
+/// 시험용 판에만 build.sh가 여기서 뽑아 install.sh로 넣는다
+enum Setup {
+  static let script = #"""
 #!/bin/sh
-# 관리자 도우미를 깐다. 앱이 맥 암호를 받아 한 번 돌린다. 사용: install.sh 앱경로
+# 관리자 도우미를 깐다. 앱이 맥 암호를 받아 한 번 돌린다. $1은 앱 경로
 set -e
 ID=com.seisalab.bank.helper; T=/Library/PrivilegedHelperTools/$ID; P=/Library/LaunchDaemons/$ID.plist; S="$1/Contents/Library/$ID"
 /bin/mkdir -p /Library/PrivilegedHelperTools
 /bin/rm -f "$T.new"; /bin/cp "$S" "$T.new"; /usr/sbin/chown root:wheel "$T.new"; /bin/chmod 755 "$T.new"
 # 옮겨 온 다음에 우리 서명인지 본다
-/usr/bin/codesign --verify --strict -R="anchor apple generic and identifier \"$ID\" and certificate leaf[subject.OU] = \"GWY5AXTX2Z\"" "$T.new"
+/usr/bin/codesign --verify --strict --all-architectures -R="anchor apple generic and identifier \"$ID\" and certificate leaf[subject.OU] = \"GWY5AXTX2Z\"" "$T.new"
 /bin/mv -f "$T.new" "$T"
 /bin/cat > "$P" <<X
 <?xml version="1.0" encoding="UTF-8"?>
@@ -16,3 +20,5 @@ X
 /bin/launchctl bootout system/$ID 2>/dev/null || true
 /bin/launchctl enable system/$ID
 /bin/launchctl bootstrap system "$P"
+"""#
+}

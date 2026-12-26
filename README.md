@@ -29,10 +29,10 @@
 | 폴더 | 내용 |
 |---|---|
 | `Sources/BankCore` | 프로그램 목록, 찾기, 연결 넘겨주기, 삭제할 파일 목록 |
-| `Sources/Bank` | 메뉴 막대 앱과 창 |
+| `Sources/Bank` | 메뉴 막대 앱과 창. 도우미를 까는 명령은 `Setup.swift` |
 | `Sources/BankHelper` | 관리자 권한으로 도는 도우미. 우리가 서명한 앱의 부탁만 받습니다 |
 | `Tests` | 단위 테스트 |
-| `art` | 아이콘과 도우미 설치 스크립트(`install.sh`) |
+| `art` | 아이콘 |
 | `vendor` | 자동 업데이트에 쓰는 Sparkle 2.11.1 |
 
 ## 직접 빌드하기
@@ -44,12 +44,18 @@ macOS 13 이상과 Xcode가 필요합니다.
 swift test
 ```
 
-앱과 도우미는 서명한 팀이 `GWY5AXTX2Z`일 때만 서로 연결됩니다. 직접 빌드해서 쓰려면 `Sources/BankCore/Talk.swift`와 `art/install.sh`에 있는 팀 번호를 자기 것으로 바꾸고 자기 인증서로 서명해야 합니다.
+앱과 도우미는 서명한 팀이 `GWY5AXTX2Z`일 때만 서로 연결됩니다. 직접 빌드해서 쓰려면 `Sources/BankCore/Talk.swift`와 `Sources/Bank/Setup.swift`에 있는 팀 번호를 자기 것으로 바꾸고 자기 인증서로 서명해야 합니다.
 
 앱이 설치되어 있지 않으면 테스트 몇 개는 건너뜁니다.
 
 `release.sh`는 배포용 인증서와 업데이트 서명 열쇠가 있는 맥에서만 됩니다.
 
+## 보안 문제를 찾았을 때
+
+이슈에 바로 올리지 말고 [help@seisalab.com](mailto:help@seisalab.com)으로 먼저 알려 주세요.
+
 ## 라이선스
 
-아직 정하지 않았습니다. `vendor`에 있는 [Sparkle](https://sparkle-project.org)은 [Sparkle 라이선스](vendor/Sparkle-LICENSE)를 따릅니다.
+코드는 [MIT](LICENSE)입니다. 앱 이름과 아이콘(`art`), Seisa 이름은 빼고입니다. 고쳐서 나눠 줄 때는 다른 이름과 아이콘을 써 주세요. 우리가 만든 앱은 [seisalab.com](https://seisalab.com/ko/bank/)에서만 나눠 줍니다.
+
+`vendor`에 있는 [Sparkle](https://sparkle-project.org)은 [Sparkle 라이선스](vendor/Sparkle-LICENSE)를 따릅니다.

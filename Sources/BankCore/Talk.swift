@@ -6,6 +6,8 @@ public enum Name {
   public static let dir = "/Library/Application Support/com.seisalab.bank"
   /// 도우미 판 번호. 도우미가 하는 일이 바뀌면 올린다
   public static let step = 5
+  /// 이보다 옛 도우미에게는 스스로 바꾸라고 하지 않는다. 0.1.14까지는 파일 권한까지 옮겨서 위험하다. 맥 암호를 받아 새로 깐다
+  public static let safe = 5
   /// 우리가 서명한 것만 서로 말할 수 있다
   public static func rule(_ id: String) -> String { "anchor apple generic and identifier \"\(id)\" and certificate leaf[subject.OU] = \"\(team)\"" }
 }

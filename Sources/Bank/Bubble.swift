@@ -32,9 +32,10 @@ final class Bubble: NSObject {
     put(names.prefix(4).joined(separator: "\n") + (names.count > 4 ? "\n외 \(names.count - 4)개" : ""), foot, 5, b)
   }
   /// 표에 없던 은행 프로그램을 찾았다. 누르면 창이 열린다
-  func ask(_ n: String, from b: NSStatusBarButton?) {
-    names = []; on = false; head.stringValue = "새 보안 프로그램을 찾았어요"
-    put(n, "눌러서 안 쓸 때 꺼 둘지 골라 주세요", 12, b)
+  func ask(_ n: String, from b: NSStatusBarButton?) { ask("새 보안 프로그램을 찾았어요", n, "눌러서 안 쓸 때 꺼 둘지 골라 주세요", from: b) }
+  func ask(_ h: String, _ l: String, _ foot: String, from b: NSStatusBarButton?) {
+    names = []; on = false; head.stringValue = h
+    put(l, foot, 12, b)
   }
   private func put(_ l: String, _ foot: String, _ long: Double, _ b: NSStatusBarButton?) {
     let now = on

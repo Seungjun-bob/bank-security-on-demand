@@ -119,6 +119,12 @@ struct Main: View {
             Text("설치 날짜").frame(width: Wide.day, alignment: .leading); Text("마지막 실행").frame(width: Wide.last, alignment: .leading); Text(cut ? "저장 공간" : "메모리").frame(width: Wide.mem, alignment: .trailing); if !cut { Color.clear.frame(width: Wide.pick, height: 1) }
           }.font(.callout).foregroundStyle(.secondary).padding(.vertical, 6).accessibilityHidden(true)
           Divider()
+          if !cut, s.old, s.going {
+            HStack(spacing: 12) {
+              Image(systemName: "arrow.down.circle").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 28)
+              Text("업데이트를 마치려면 맥 암호를 한 번 입력해 주세요"); Spacer(minLength: 0); Button("계속") { b.say(Ask(what: "upgrade")) }
+            }.padding(.vertical, 11); Divider().padding(.leading, 40)
+          }
           if !cut { ForEach(s.fresh, id: \.id) { n in Fresh(n: n) { b.say(Ask(what: "adopt", id: n.id, on: $0)) }; Divider().padding(.leading, 40) } }
           ForEach(s.rows) { r in
             Line(r: r, s: s, cut: cut, sel: $sel) { b.say(Ask(what: "keep", id: r.id, on: $0)) }

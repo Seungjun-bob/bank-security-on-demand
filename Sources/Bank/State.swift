@@ -20,6 +20,8 @@ struct Sight: Codable, Equatable {
   var runs: [Run] = [], tell = true
   /// 표에 없던 것 가운데 고른 것과 아직 물어볼 것, 껐다 켜 보기 몇 개 중 몇 번째
   var more: [New] = [], fresh: [New] = [], step = 0, steps = 0
+  /// 업데이트를 마치려면 맥 암호가 있어야 하나
+  var old = false
   /// note는 안 된 일(빨간 글), good은 된 일, others는 건드리지 않는 보안 프로그램
   var on: [Row] { rows.filter { $0.on && !$0.keep } }
   /// 모두 켜기, 모두 끄기를 누를 수 있나
