@@ -1,0 +1,23 @@
+.build/
+.swiftpm/
+dist/
+.DS_Store
+# 안에서만 보는 작업 메모, 아이콘 시안, 촬영 스크립트
+plan/
+# 시험용 가상 맥에서만 도는 스크립트. 가상 맥 이름과 폴더 구성이 들어 있다. 단위 테스트는 Tests/
+test/
+# Sparkle 2.11.1 공식 파일의 bin 에서 꺼낸 도구. release.sh 에서만 쓴다
+vendor/bin/
+# 화면 녹화와 설치 파일
+*.mov
+*.mp4
+*.dmg
+*.xcarchive
+# 열쇠와 인증서는 절대 넣지 않는다
+*.p12
+*.p8
+*.cer
+*.key
+*.pem
+*.mobileprovision
+.env*
